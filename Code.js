@@ -8,7 +8,7 @@ const POLL_INTERVAL_SEC = 5;
 
 // フロントエンド配信
 function doGet(e) {
-  return HtmlService.createHtmlOutputFromFile('index')
+  return HtmlService.createHtmlOutputFromFile('app')
     .setTitle('言霊召喚バトル')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
