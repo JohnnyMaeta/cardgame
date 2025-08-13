@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>言霊召喚バトル</title>
+<link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+<style>
+  .card { 
+    border: 2px solid #222; 
+    border-radius: 8px; 
+    padding: 6px; 
+    background: #fff; 
+    min-height: 80px;
+    font-size: 12px;
+  }
+  .card.hand { cursor: pointer; }
+  .card.selected { outline: 3px solid #3b82f6; }
+  .btn { 
+    @apply px-3 py-2 bg-blue-600 text-white rounded cursor-pointer text-sm;
+  }
+  .btn:disabled { 
+    opacity: 0.4; 
+    cursor: not-allowed;
+  }
+  .area-title { font-weight: bold; }
+  .tiny { font-size: 10px; color: #555; }
+  .log { font-size: 11px; line-height: 1.2; }
+  .status { font-size: 13px; }
+  @media (max-width: 640px) {
+    .card { min-height: 60px; font-size: 10px; padding: 4px; }
+    .btn { padding: 6px 8px; font-size: 12px; }
+  }
+</style>
+</head>
+<body class="bg-gray-100">
+<div class="max-w-5xl mx-auto p-2">
+
+  <!-- ロビー画面 -->
+  <div id="lobby" class="space-y-3">
+    <h1 class="text-2xl md:text-3xl font-bold text-center">言霊召喚バトル</h1>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div class="p-4 bg-white rounded shadow">
+        <div class="mb-2 area-title">新しいゲームを作成</div>
+        <input id="nameCreate" class="w-full border p-2 mb-2 rounded text-sm" placeholder="あなたの名前" maxlength="20">
+        <button id="btnCreate" class="btn w-full">新しいゲームを作成</button>
+        <div id="createInfo" class="mt-2 tiny text-green-600"></div>
+      </div>
+      <div class="p-4 bg-white rounded shadow">
+        <div class="mb-2 area-title">ゲームに参加</div>
+        <input id="nameJoin" class="w-full border p-2 mb-2 rounded text-sm" placeholder="あなたの名前" maxlength="20">
+        <input id="gameIdJoin" class="w-full border p-2 mb-2 rounded text-sm" placeholder="ゲームIDを入力">
+        <button id="btnJoin" class="btn w-full">ゲームに参加</button>
+        <div id="joinInfo" class="mt-2 tiny text-green-600"></div>
+      </div>
+    </div>
+    <div class="text-xs text-gray-600 text-center p-2">
+      <strong>遊び方：</strong> 作成後に表示されるゲームIDを相手へ共有し、相手は「ゲームに参加」からIDを入力します。<br>
+      小学校低学年〜中学年向けのシンプルなカードバトルゲームです。
+    </div>
+  </div>
+
+  <!-- ゲーム画面 -->
+  <div id="game" class="hidden space-y-2">
+    <!-- コントロールパネル -->
+    <div class="p-2 bg-white rounded shadow">
+      <div class="flex flex-col md:flex-row justify-between items-center space-y-2 md:space-y-0">
+        <div>
+          <div id="gameIdLabel" class="text-xs text-gray-600"></div>
+          <div id="turnInfo" class="text-lg font-bold"></div>
+        </div>
+        <div class="flex flex-wrap gap-1">
+          <button id="btnConvert" class="btn bg-yellow-600">墨へ変換</button>
+          <button id="btnSummon" class="btn bg-green-600">召喚</button>
+          <button id="btnActivate" class="btn bg-purple-600">起動</button>
+          <button id="btnAttack" class="btn bg-red-600">攻撃</button>
+          <button id="btnPhase" class="btn">フェーズ終了</button>
+          <button id="btnEndTurn" class="btn bg-gray-700">ターン終了</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 相手エリア -->
+    <div class="p-2 bg-white rounded shadow">
+      <div class="area-title mb-1">相手</div>
+      <div id="oppStatus" class="mb-2 status"></div>
+      <div class="tiny mb-1">相手の場</div>
+      <div id="oppField" class="grid grid-cols-3 md:grid-cols-5 gap-1 mb-2"></div>
+    </div>
+
+    <!-- 自分エリア -->
+    <div class="p-2 bg-white rounded shadow">
+      <div class="area-title mb-1">あなた</div>
+      <div id="meStatus" class="mb-2 status"></div>
+      <div class="tiny mb-1">あなたの場（クリックで選択）</div>
+      <div id="meField" class="grid grid-cols-3 md:grid-cols-5 gap-1 mb-2"></div>
+      <div class="tiny mt-2 mb-1">あなたの手札（クリックで選択）</div>
+      <div id="meHand" class="grid grid-cols-2 md:grid-cols-6 gap-1"></div>
+    </div>
+
+    <!-- ログエリア -->
+    <div class="p-2 bg-white rounded shadow">
+      <div class="area-title mb-1">ゲームログ</div>
+      <div id="logs" class="log h-32 overflow-y-auto bg-gray-50 p-2 rounded border"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  // クライアント状態管理
+  let S = {
+    gameId: null,
+    token: null,
+    seat: null,
+    state: null,
+    selHand: null,
+    selMyUnit: null,
+    selOppUnit: null
+  };
+
+  // ローカルストレージキー
+  const LS_NAME = 'kotodamaName';
+  const LS_TOKEN_PREFIX = 'kotodamaToken-';
+
+  function $(id){ return document.getElementById(id); }
+
+  function setLobbyVisible(v) {
+    $('lobby').classList.toggle('hidden', !v);
+    $('game').classList.toggle('hidden', v);
+  }
+
+  function saveTokenLocally(gameId, token) {
+    try {
+      localStorage.setItem(LS_TOKEN_PREFIX + gameId, token);
+    } catch (e) {
+      console.warn('localStorage save failed:', e);
+    }
+  }
+
+  function loadTokenLocally(gameId) {
+    try {
+      return localStorage.getItem(LS_TOKEN_PREFIX + gameId);
+    } catch (e) {
+      console.warn('localStorage load failed:', e);
+      return null;
+    }
+  }
+
+  // UI描画メイン関数
+  function render() {
+    if (!S.state) return;
+    const st = S.state;
+    
+    $('gameIdLabel').textContent = `ゲームID: ${st.id}`;
+    const meTurn = (st.currentPlayer === st.me.seat);
+    const phaseText = getPhaseText(st.phase);
+    $('turnInfo').textContent = `ターン ${st.turn} / ${meTurn?'あなたのターン':'相手のターン'} / ${phaseText}` + 
+      (st.winner ? ` / 勝者: ${winnerName(st)}` : '');
+
+    $('oppStatus').textContent = `${st.opp.name} | ライフ:${st.opp.life} | 墨:${st.opp.ink} | 手札:${st.opp.handCount} | 山札:${st.opp.deckCount}`;
+    $('meStatus').textContent  = `${st.me.name} | ライフ:${st.me.life} | 墨:${st.me.ink} | 手札:${st.me.hand.length} | 山札:${st.me.deckCount}`;
+
+    // 相手場の描画
+    $('oppField').innerHTML = '';
+    st.opp.field.forEach(u => {
+      const el = createUnitCard(u, false);
+      $('oppField').appendChild(el);
+    });
+
+    // 自分場の描画
+    $('meField').innerHTML = '';
+    st.me.field.forEach(u => {
+      const el = createUnitCard(u, true);
+      el.addEventListener('click', () => {
+        S.selMyUnit = (S.selMyUnit === u.instId) ? null : u.instId;
+        renderSelections();
+        updateButtons();
+      });
+      $('meField').appendChild(el);
+    });
+
+    // 手札の描画
+    $('meHand').innerHTML = '';
+    st.me.hand.forEach(u => {
+      const el = createHandCard(u);
+      el.addEventListener('click', () => {
+        S.selHand = (S.selHand === u.instId) ? null : u.instId;
+        renderSelections();
+        updateButtons();
+      });
+      $('meHand').appendChild(el);
+    });
+
+    // ログの表示
+    const logs = st.logs.map(x => {
+      const time = x.t.split('T')[1].slice(0,8);
+      return `<div>[${time}] ${x.msg}</div>`;
+    }).join('');
+    $('logs').innerHTML = logs;
+    $('logs').scrollTop = $('logs').scrollHeight;
+
+    renderSelections();
+    updateButtons();
+  }
+
+  function getPhaseText(phase) {
+    const phases = {
+      'LOBBY': 'ロビー',
+      'START': 'スタート',
+      'DRAW': 'ドロー',
+      'MAIN': 'メイン',
+      'BATTLE': 'バトル',
+      'END': 'エンド'
+    };
+    return phases[phase] || phase;
+  }
+
+  function winnerName(st) {
+    if (st.winner === 'A' || st.winner === 'B') {
+      return (st.me.seat === st.winner) ? st.me.name : st.opp.name;
+    } else if (st.winner === 'DRAW') {
+      return '引き分け';
+    }
+    return '';
+  }
+
+  function renderSelections() {
+    // 選択状態の表示更新
+    document.querySelectorAll('.card').forEach(el => el.classList.remove('selected'));
+    
+    if (S.selHand) {
+      const el = document.querySelector(`[data-inst="${S.selHand}"]`);
+      if (el) el.classList.add('selected');
+    }
+    if (S.selMyUnit) {
+      const el = document.querySelector(`[data-inst="${S.selMyUnit}"]`);
+      if (el) el.classList.add('selected');
+    }
+    if (S.selOppUnit) {
+      const el = document.querySelector(`[data-inst="${S.selOppUnit}"]`);
+      if (el) el.classList.add('selected');
+    }
+  }
+
+  function createHandCard(u) {
+    const cost = effectiveSummonCost(u.cost);
+    const el = document.createElement('div');
+    el.className = 'card hand';
+    el.setAttribute('data-inst', u.instId);
+    el.innerHTML = `
+      <div class="font-bold">${u.name}</div>
+      <div class="tiny">コスト:${cost}</div>
+      <div>攻${u.atk}/体${u.hp}</div>
+      <div class="tiny">${getEffectText(u.type)}</div>
+    `;
+    return el;
+  }
+
+  function createUnitCard(u, mine) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.setAttribute('data-inst', u.instId);
+    el.innerHTML = `
+      <div class="font-bold">${u.name}</div>
+      <div>攻${u.atk}/体${u.hp}/${u.maxHp}</div>
+      <div class="tiny">${getEffectText(u.type)}</div>
+    `;
+    
+    if (!mine) {
+      el.addEventListener('click', () => {
+        S.selOppUnit = (S.selOppUnit === u.instId) ? null : u.instId;
+        renderSelections();
+        updateButtons();
+      });
+    }
+    return el;
+  }
+
+  function getEffectText(type) {
+    const effects = {
+      'SUMMON_DRAW1': '召喚:1ドロー',
+      'SUMMON_INK1': '召喚:墨+1',
+      'SUMMON_BUFF_SELF': '召喚:+1/+1',
+      'ACT_FIRE': '起動:1ダメージ',
+      'ACT_WATER': '起動:1回復',
+      'AURA_HP_PLUS1': '永続:味方HP+1',
+      'AURA_COST_MINUS1': '永続:コスト-1',
+      'DEATH_DRAW1': '破壊:1ドロー',
+      'DEATH_FACE2': '破壊:敵に2ダメ',
+      'NORMAL': ''
+    };
+    return effects[type] || '';
+  }
+
+  function effectiveSummonCost(baseCost) {
+    if (!S.state) return baseCost;
+    const myField = S.state.me.field;
+    const minus = myField.filter(x => x.type === 'AURA_COST_MINUS1').length;
+    return Math.max(0, baseCost - minus);
+  }
+
+  function isMyTurn() {
+    return S.state && S.state.currentPlayer === S.seat;
+  }
+
+  function updateButtons() {
+    if (!S.state) return;
+    const st = S.state;
+    const myTurn = isMyTurn();
+    const phase = st.phase;
+    
+    $('btnConvert').disabled = !(myTurn && phase === 'MAIN' && S.selHand && !st.me.convertedThisTurn);
+    $('btnSummon').disabled  = !(myTurn && phase === 'MAIN' && S.selHand);
+    $('btnActivate').disabled = !(myTurn && phase === 'MAIN' && S.selMyUnit);
+    $('btnAttack').disabled  = !(myTurn && phase === 'BATTLE' && S.selMyUnit);
+    $('btnPhase').disabled   = !myTurn || !!st.winner;
+    $('btnEndTurn').disabled = !myTurn || !!st.winner;
+  }
+
+  function showError(msg) {
+    alert('エラー: ' + msg);
+  }
+
+  function showInfo(msg) {
+    console.log('Info:', msg);
+  }
+
+  // イベントハンドラ
+  $('btnCreate').addEventListener('click', () => {
+    const name = $('nameCreate').value.trim() || localStorage.getItem(LS_NAME) || 'プレイヤーA';
+    if (name.length > 20) {
+      showError('名前は20文字以内で入力してください');
+      return;
+    }
+    try {
+      localStorage.setItem(LS_NAME, name);
+    } catch (e) {
+      console.warn('localStorage save failed:', e);
+    }
+    $('createInfo').textContent = '作成中...';
+    $('btnCreate').disabled = true;
+    
+    google.script.run.withSuccessHandler(res => {
+      S.gameId = res.gameId;
+      S.token = res.token;
+      S.seat = res.seat;
+      S.state = res.state;
+      saveTokenLocally(S.gameId, S.token);
+      setLobbyVisible(false);
+      startPolling();
+      render();
+      $('createInfo').textContent = `ゲーム作成成功。ゲームID: ${S.gameId}`;
+    }).withFailureHandler(err => {
+      $('createInfo').textContent = 'エラー: ' + (err.message || err);
+      $('btnCreate').disabled = false;
+    }).createGame(name);
+  });
+
+  $('btnJoin').addEventListener('click', () => {
+    const name = $('nameJoin').value.trim() || localStorage.getItem(LS_NAME) || 'プレイヤーB';
+    const gameId = $('gameIdJoin').value.trim();
+    if (!gameId) {
+      showError('ゲームIDを入力してください');
+      return;
+    }
+    if (name.length > 20) {
+      showError('名前は20文字以内で入力してください');
+      return;
+    }
+    try {
+      localStorage.setItem(LS_NAME, name);
+    } catch (e) {
+      console.warn('localStorage save failed:', e);
+    }
+    $('joinInfo').textContent = '参加中...';
+    $('btnJoin').disabled = true;
+    
+    google.script.run.withSuccessHandler(res => {
+      S.gameId = res.gameId;
+      S.token = res.token;
+      S.seat = res.seat;
+      S.state = res.state;
+      saveTokenLocally(S.gameId, S.token);
+      setLobbyVisible(false);
+      startPolling();
+      render();
+      $('joinInfo').textContent = '参加成功。ゲーム開始！';
+    }).withFailureHandler(err => {
+      $('joinInfo').textContent = 'エラー: ' + (err.message || err);
+      $('btnJoin').disabled = false;
+    }).joinGame(gameId, name);
+  });
+
+  $('btnPhase').addEventListener('click', () => {
+    if (!S.gameId) return;
+    google.script.run.withSuccessHandler(res => {
+      S.state = res;
+      clearSelections();
+      render();
+    }).withFailureHandler(showError).nextPhase(S.gameId, S.token);
+  });
+
+  $('btnEndTurn').addEventListener('click', () => {
+    if (!S.gameId) return;
+    google.script.run.withSuccessHandler(res => {
+      S.state = res;
+      clearSelections();
+      render();
+    }).withFailureHandler(showError).endTurn(S.gameId, S.token);
+  });
+
+  $('btnConvert').addEventListener('click', () => {
+    if (!S.selHand) return;
+    google.script.run.withSuccessHandler(res => {
+      S.state = res;
+      clearSelections();
+      render();
+    }).withFailureHandler(showError).convertToInk(S.gameId, S.token, S.selHand);
+  });
+
+  $('btnSummon').addEventListener('click', () => {
+    if (!S.selHand) return;
+    google.script.run.withSuccessHandler(res => {
+      S.state = res;
+      clearSelections();
+      render();
+    }).withFailureHandler(showError).summon(S.gameId, S.token, S.selHand);
+  });
+
+  $('btnActivate').addEventListener('click', () => {
+    if (!S.selMyUnit) return;
+    const myUnit = S.state.me.field.find(u => u.instId === S.selMyUnit);
+    if (!myUnit) return;
+    
+    let target = null;
+    if (myUnit.type === 'ACT_FIRE') {
+      // 火の効果：ダメージ
+      if (S.selOppUnit) {
+        target = { kind:'unit', seat: S.state.opp.seat, instId: S.selOppUnit };
+      } else {
+        target = { kind:'player' };
+      }
+    } else if (myUnit.type === 'ACT_WATER') {
+      // 水の効果：回復
+      target = { kind:'player', seat: S.state.me.seat };
+    } else {
+      showError('このユニットは起動効果を持ちません');
+      return;
+    }
+    
+    google.script.run.withSuccessHandler(res => {
+      S.state = res;
+      clearSelections();
+      render();
+    }).withFailureHandler(showError).activate(S.gameId, S.token, S.selMyUnit, target);
+  });
+
+  $('btnAttack').addEventListener('click', () => {
+    if (!S.selMyUnit) return;
+    let target = null;
+    if (S.selOppUnit) {
+      target = { kind:'unit', instId: S.selOppUnit };
+    } else {
+      target = { kind:'player' };
+    }
+    
+    google.script.run.withSuccessHandler(res => {
+      S.state = res;
+      clearSelections();
+      render();
+    }).withFailureHandler(showError).attack(S.gameId, S.token, S.selMyUnit, target);
+  });
+
+  function clearSelections() {
+    S.selHand = null;
+    S.selMyUnit = null;
+    S.selOppUnit = null;
+  }
+
+  // ポーリング機能
+  let pollTimer = null;
+  function startPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(() => {
+      if (!S.gameId) return;
+      google.script.run.withSuccessHandler(res => {
+        S.state = res;
+        render();
+      }).withFailureHandler(err => {
+        // ポーリングエラーは無視（サイレント）
+        console.warn('Polling error:', err);
+      }).getState(S.gameId, S.token);
+    }, 5000);
+  }
+
+  // 初期化処理
+  window.addEventListener('load', () => {
+    try {
+      const lastName = localStorage.getItem(LS_NAME);
+      if (lastName) {
+        $('nameCreate').value = lastName;
+        $('nameJoin').value = lastName;
+      }
+    } catch (e) {
+      console.warn('localStorage load failed:', e);
+    }
+    
+    setLobbyVisible(true);
+
+    // URLパラメータからゲームIDを取得
+    const params = new URLSearchParams(location.search);
+    const gid = params.get('g');
+    if (gid) {
+      $('gameIdJoin').value = gid;
+    }
+  });
+</script>
+</body>
+</html>
